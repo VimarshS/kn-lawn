@@ -1,21 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Save,
-  Upload,
   Trash2,
   Star,
   CheckCircle2,
   Image as ImageIcon,
   Plus,
+  AlertTriangle,
 } from 'lucide-react';
-import { dataService } from '../../services/dataService';
+import { api, ApiError } from '../../services/api';
+import { useApiData } from '../../hooks/useApiData';
+import { useAuth } from '../../context/AuthContext';
 import { LawnEvent, EventCategory } from '../../types';
 import { useToast } from '../../context/ToastContext';
 import { getTodayIST } from '../../utils/date';
 
-// Preset gallery images available for fast selection
+// Venue pictures that ship with the website. Uploading your own photos comes in a later phase.
 const PRESET_IMAGES = [
   '/images/hero_wedding_lawn_1792477779485.jpg',
   '/images/lawn_reception_stage_1792477779365.jpg',
@@ -23,69 +25,95 @@ const PRESET_IMAGES = [
   '/images/lawn_entrance_walkway_1792477779864.jpg',
 ];
 
+// Friendly names for the fields the server may complain about
+const FIELD_LABELS: Record<string, string> = {
+  title: 'Title',
+  slug: 'URL slug',
+  category: 'Category',
+  eventDate: 'Event date',
+  endDate: 'End date',
+  description: 'Description',
+  coverImageUrl: 'Cover photo',
+  images: 'Photos',
+  guestCountEstimated: 'Guest count',
+  status: 'Status',
+};
+
+function describeField(field: string): string {
+  const photo = field.match(/^images\.(\d+)$/);
+  if (photo) return `Photo ${Number(photo[1]) + 1}`;
+  return FIELD_LABELS[field] ?? field;
+}
+
+/** Loads the event being edited (if there is one), then shows the form. */
 export const AdminEventEditorPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const { data, error, isLoading, reload } = useApiData<{ event: LawnEvent }>(
+    id ? `/admin/events/${encodeURIComponent(id)}` : null,
+  );
+
+  if (id && isLoading) {
+    return <p className="text-sm text-stone-500">Loading event…</p>;
+  }
+  if (id && error?.status === 404) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-stone-700">This event could not be found. It may have been deleted.</p>
+        <Link to="/admin/events" className="text-xs font-semibold text-[#183D32] hover:underline">
+          Back to Events List
+        </Link>
+      </div>
+    );
+  }
+  if (id && error) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-stone-700">Could not load the event. Please try again.</p>
+        <button
+          type="button"
+          onClick={reload}
+          className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#183D32]"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  return <EventForm key={id ?? 'new'} existing={data?.event} />;
+};
+
+const EventForm: React.FC<{ existing?: LawnEvent }> = ({ existing }) => {
   const navigate = useNavigate();
   const toast = useToast();
+  const { logout } = useAuth();
 
-  const isEditMode = Boolean(id);
-  const existingEvent = id ? dataService.getEventById(id) : undefined;
+  const isEditMode = Boolean(existing);
 
-  const [title, setTitle] = useState(existingEvent?.title || '');
-  const [slug, setSlug] = useState(existingEvent?.slug || '');
-  const [category, setCategory] = useState<EventCategory>(existingEvent?.category || 'wedding');
-  const [eventDate, setEventDate] = useState(existingEvent?.eventDate || getTodayIST());
-  const [endDate, setEndDate] = useState(existingEvent?.endDate || '');
-  const [guestCount, setGuestCount] = useState(existingEvent?.guestCountEstimated?.toString() || '600');
-  const [description, setDescription] = useState(existingEvent?.description || '');
-  const [status, setStatus] = useState<'draft' | 'published'>(existingEvent?.status || 'published');
-  const [featured, setFeatured] = useState(existingEvent?.featured ?? false);
+  const [title, setTitle] = useState(existing?.title ?? '');
+  const [slug, setSlug] = useState(existing?.slug ?? '');
+  const [slugEdited, setSlugEdited] = useState(false); // did the owner type a custom address?
+  const [category, setCategory] = useState<EventCategory>(existing?.category ?? 'wedding');
+  const [eventDate, setEventDate] = useState(existing?.eventDate ?? getTodayIST());
+  const endDate = existing?.endDate ?? ''; // this form has no end-date box; keep what exists
+  const [guestCount, setGuestCount] = useState(existing?.guestCountEstimated?.toString() ?? '');
+  const [description, setDescription] = useState(existing?.description ?? '');
+  // A new album starts as a draft, so nothing half-finished goes live by accident.
+  const [status, setStatus] = useState<'draft' | 'published'>(existing?.status ?? 'draft');
+  const [featured, setFeatured] = useState(existing?.featured ?? false);
 
   const [images, setImages] = useState<string[]>(
-    existingEvent?.images && existingEvent.images.length > 0
-      ? existingEvent.images
-      : [PRESET_IMAGES[0], PRESET_IMAGES[1]]
+    existing && existing.images.length > 0
+      ? existing.images
+      : [PRESET_IMAGES[0], PRESET_IMAGES[1]],
   );
   const [coverImageUrl, setCoverImageUrl] = useState<string>(
-    existingEvent?.coverImageUrl || PRESET_IMAGES[0]
+    existing?.coverImageUrl || existing?.images[0] || PRESET_IMAGES[0],
   );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
-
-  useEffect(() => {
-    if (existingEvent) {
-      setTitle(existingEvent.title);
-      setSlug(existingEvent.slug);
-      setCategory(existingEvent.category);
-      setEventDate(existingEvent.eventDate);
-      setEndDate(existingEvent.endDate || '');
-      setGuestCount(existingEvent.guestCountEstimated?.toString() || '');
-      setDescription(existingEvent.description);
-      setStatus(existingEvent.status);
-      setFeatured(Boolean(existingEvent.featured));
-      setImages(existingEvent.images);
-      setCoverImageUrl(existingEvent.coverImageUrl);
-    }
-  }, [existingEvent]);
-
-  // Handle local mock image file upload
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          const dataUrl = event.target.result as string;
-          setImages((prev) => [...prev, dataUrl]);
-          toast.success(`Photo "${file.name}" attached.`);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-  };
 
   const handleAddPreset = (presetUrl: string) => {
     if (!images.includes(presetUrl)) {
@@ -121,34 +149,48 @@ export const AdminEventEditorPage: React.FC = () => {
     return Object.keys(errs).length === 0;
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setServerErrors([]);
     if (!validate()) {
       toast.error('Please fix the errors before saving.');
       return;
     }
 
     setIsSaving(true);
-    try {
-      dataService.saveEvent({
-        id: existingEvent?.id,
-        title: title.trim(),
-        slug: slug.trim() || undefined,
-        category,
-        eventDate,
-        endDate: endDate || undefined,
-        guestCountEstimated: guestCount ? parseInt(guestCount, 10) : undefined,
-        description: description.trim(),
-        coverImageUrl: coverImageUrl || images[0],
-        images,
-        status,
-        featured,
-      });
+    const body = {
+      title: title.trim(),
+      // A new album gets a unique address from the server unless the owner typed one.
+      slug: (isEditMode || slugEdited) && slug.trim() ? slug.trim() : undefined,
+      category,
+      eventDate,
+      endDate,
+      guestCountEstimated: guestCount ? parseInt(guestCount, 10) : null,
+      description: description.trim(),
+      coverImageUrl: images.includes(coverImageUrl) ? coverImageUrl : images[0],
+      images,
+      status,
+      featured,
+    };
 
+    try {
+      if (existing) {
+        await api.put(`/admin/events/${existing.id}`, body);
+      } else {
+        await api.post('/admin/events', body);
+      }
       toast.success(isEditMode ? 'Event album updated!' : 'New event album created!');
       navigate('/admin/events');
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to save event.');
+    } catch (err) {
+      if (err instanceof ApiError && err.details?.length) {
+        setServerErrors(err.details.map((d) => `${describeField(d.field)}: ${d.message}`));
+        toast.error('Some details need fixing. See the list at the top of the form.');
+      } else if (err instanceof ApiError && err.status === 401) {
+        toast.error('Your session has ended. Please log in again.');
+        await logout();
+      } else {
+        toast.error(err instanceof ApiError ? err.message : 'Failed to save event.');
+      }
     } finally {
       setIsSaving(false);
     }
@@ -187,6 +229,23 @@ export const AdminEventEditorPage: React.FC = () => {
         </h1>
 
         <form onSubmit={handleSave} className="space-y-6">
+          {serverErrors.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800 space-y-2"
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Please fix the following before saving:</span>
+              </div>
+              <ul className="list-disc pl-5 space-y-1">
+                {serverErrors.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Title & Slug */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div>
@@ -198,7 +257,7 @@ export const AdminEventEditorPage: React.FC = () => {
                 value={title}
                 onChange={(e) => {
                   setTitle(e.target.value);
-                  if (!isEditMode) {
+                  if (!isEditMode && !slugEdited) {
                     setSlug(
                       e.target.value
                         .toLowerCase()
@@ -222,7 +281,10 @@ export const AdminEventEditorPage: React.FC = () => {
               <input
                 type="text"
                 value={slug}
-                onChange={(e) => setSlug(e.target.value)}
+                onChange={(e) => {
+                  setSlug(e.target.value);
+                  setSlugEdited(true);
+                }}
                 placeholder="verma-kapoor-vivah-celebration"
                 className="w-full px-3.5 py-2.5 text-xs rounded-lg border border-stone-300 font-mono focus:outline-none focus:ring-2 focus:ring-[#C6A66B]"
               />
@@ -308,20 +370,10 @@ export const AdminEventEditorPage: React.FC = () => {
                 </p>
               </div>
 
-              {/* Upload Action */}
-              <div className="flex items-center gap-2">
-                <label className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-300 transition-colors">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload Local Photos</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                </label>
-              </div>
+              <p className="text-xs text-stone-500 max-w-xs">
+                Uploading your own photos is coming soon. For now, choose from the venue pictures
+                below.
+              </p>
             </div>
 
             {/* Current Attached Photos */}
