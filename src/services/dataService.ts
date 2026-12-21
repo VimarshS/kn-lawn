@@ -1,19 +1,15 @@
 import {
-  LawnEvent,
   AvailabilityBlock,
-  BookingEnquiry, 
+  BookingEnquiry,
   AvailabilityStatus,
   EnquiryStatus,
 } from '../types';
-import { 
-  INITIAL_EVENTS,
+import {
   INITIAL_AVAILABILITY_BLOCKS,
   INITIAL_ENQUIRIES,
 } from './mockData';
-import { getTodayIST } from '../utils/date';
 
 const STORAGE_KEYS = {
-  EVENTS: 'kn_lawn_events_v1',
   AVAILABILITY: 'kn_lawn_availability_v1',
   ENQUIRIES: 'kn_lawn_enquiries_v1',
 };
@@ -42,81 +38,6 @@ class DataStore {
     } catch {
       this.memoryFallback[key] = value;
     }
-  }
-
-  // --- Events ---
-  getEvents(onlyPublished = false): LawnEvent[] {
-    const all = this.getItem<LawnEvent[]>(STORAGE_KEYS.EVENTS, INITIAL_EVENTS);
-    if (onlyPublished) {
-      return all.filter((e) => e.status === 'published');
-    }
-    return all;
-  }
-
-  getEventBySlug(slug: string): LawnEvent | undefined {
-    const events = this.getEvents(false);
-    return events.find((e) => e.slug === slug);
-  }
-
-  getEventById(id: string): LawnEvent | undefined {
-    const events = this.getEvents(false);
-    return events.find((e) => e.id === id);
-  }
-
-  saveEvent(eventData: Partial<LawnEvent> & { title: string }): LawnEvent {
-    const events = this.getEvents(false);
-    const now = new Date().toISOString();
-
-    if (eventData.id) {
-      // Update
-      const index = events.findIndex((e) => e.id === eventData.id);
-      if (index === -1) throw new Error('Event not found');
-      const updatedEvent: LawnEvent = {
-        ...events[index],
-        ...eventData,
-        updatedAt: now,
-      };
-      events[index] = updatedEvent;
-      this.setItem(STORAGE_KEYS.EVENTS, events);
-      this.notifyChange('events');
-      return updatedEvent;
-    } else {
-      // Create
-      const slug =
-        eventData.slug ||
-        eventData.title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/(^-|-$)+/g, '') + `-${Date.now().toString().slice(-4)}`;
-
-      const newEvent: LawnEvent = {
-        id: `evt-${Date.now()}`,
-        title: eventData.title,
-        slug,
-        category: eventData.category || 'wedding',
-        eventDate: eventData.eventDate || getTodayIST(),
-        endDate: eventData.endDate,
-        description: eventData.description || '',
-        coverImageUrl: eventData.coverImageUrl || '/images/hero_wedding_lawn_1792477779485.jpg',
-        images: eventData.images && eventData.images.length > 0 ? eventData.images : ['/images/hero_wedding_lawn_1792477779485.jpg'],
-        status: eventData.status || 'draft',
-        featured: Boolean(eventData.featured),
-        guestCountEstimated: eventData.guestCountEstimated,
-        createdAt: now,
-        updatedAt: now,
-      };
-      events.unshift(newEvent);
-      this.setItem(STORAGE_KEYS.EVENTS, events);
-      this.notifyChange('events');
-      return newEvent;
-    }
-  }
-
-  deleteEvent(id: string): void {
-    const events = this.getEvents(false);
-    const filtered = events.filter((e) => e.id !== id);
-    this.setItem(STORAGE_KEYS.EVENTS, filtered);
-    this.notifyChange('events');
   }
 
   // --- Availability ---
@@ -287,7 +208,6 @@ class DataStore {
       conflict: conflictFound || undefined,
     };
   }
-
 
   // Event listener subscription for multi-component reactivity
   private listeners: Array<() => void> = [];

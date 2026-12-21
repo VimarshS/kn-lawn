@@ -15,17 +15,18 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { dataService } from '../../services/dataService';
+import { useApiData } from '../../hooks/useApiData';
 import { LawnEvent, BookingEnquiry, AvailabilityBlock } from '../../types';
 import { getTodayIST } from '../../utils/date';
 
 export const AdminDashboardPage: React.FC = () => {
-  const [events, setEvents] = useState<LawnEvent[]>(() => dataService.getEvents(false));
+    const { data: eventsData } = useApiData<{ events: LawnEvent[] }>('/admin/events');
+  const events = eventsData?.events ?? [];
   const [enquiries, setEnquiries] = useState<BookingEnquiry[]>(() => dataService.getEnquiries());
   const [blocks, setBlocks] = useState<AvailabilityBlock[]>(() => dataService.getAvailabilityBlocks());
 
   useEffect(() => {
-    const unsub = dataService.subscribe(() => {
-      setEvents(dataService.getEvents(false));
+    const unsub = dataService.subscribe(() => { 
       setEnquiries(dataService.getEnquiries());
       setBlocks(dataService.getAvailabilityBlocks());
     });
@@ -81,7 +82,7 @@ export const AdminDashboardPage: React.FC = () => {
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
           <span>
-            <strong>Prototype Demo Mode:</strong> Changes are saved in your browser session and immediately synchronize with the public website.
+            <strong>Work in progress:</strong> Website settings and event albums are saved to the live database. Availability dates and booking enquiries on this screen are still demo data and will be connected next.
           </span>
         </div>
         <Link to="/" target="_blank" className="font-semibold text-amber-900 hover:underline shrink-0 text-[11px] flex items-center gap-1">
